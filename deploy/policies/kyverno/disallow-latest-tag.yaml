@@ -1,0 +1,32 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    policies.kyverno.io/title: Disallow Latest Tag
+    policies.kyverno.io/description: >-
+      Rejects any container image tagged :latest, or with no tag at all
+      (which Docker/Kubernetes resolves to :latest implicitly). Mutable
+      tags mean the image a running pod resolves to can change without a
+      corresponding deployment event, which breaks reproducibility and
+      makes rollbacks unreliable.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-image-tag
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["payments"]
+      validate:
+        message: "Images must be explicitly tagged. An empty tag or ':latest' is not allowed."
+        foreach:
+          - list: "request.object.spec.containers"
+            deny:
+              conditions:
+                any:
+                  - key: "{{ images.containers.\"{{ element.name }}\".tag }}"
+                    operator: Equals
+                    value: "latest"

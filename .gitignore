@@ -1,0 +1,5 @@
+deploy/base/secret.local.yaml
+*.local.yaml
+.DS_Store
+__pycache__/
+*.pyc

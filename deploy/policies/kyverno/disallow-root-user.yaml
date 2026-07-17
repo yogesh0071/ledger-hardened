@@ -1,0 +1,30 @@
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: disallow-root-user
+  annotations:
+    policies.kyverno.io/title: Disallow Root User
+    policies.kyverno.io/description: >-
+      Requires runAsNonRoot: true at the pod or container level for every
+      workload in the payments namespace. Blocks (enforce), does not just
+      warn — a Deployment violating this is rejected at admission time and
+      never reaches the scheduler.
+spec:
+  validationFailureAction: Enforce
+  background: true
+  rules:
+    - name: require-run-as-non-root
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["payments"]
+      validate:
+        message: >-
+          Containers must set spec.securityContext.runAsNonRoot: true at
+          the pod level. Running as root is not permitted in this
+          namespace.
+        pattern:
+          spec:
+            securityContext:
+              runAsNonRoot: true

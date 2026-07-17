@@ -1,0 +1,39 @@
+# BONUS — requires cosign to have signed the image first. See
+# scripts/sign-image.sh and docs/image-signing.md for the setup: generate
+# a keypair with `cosign generate-key-pair`, sign the built image, store
+# the public key as the k8s Secret referenced below, then enable this
+# policy. It's separated from the other two policies so you can turn it
+# on independently once signing is working, rather than it silently
+# blocking everything if you apply all policies at once before signing is
+# set up.
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-signed-images
+  annotations:
+    policies.kyverno.io/title: Require Signed Images
+    policies.kyverno.io/description: >-
+      Verifies every container image in the payments namespace against a
+      cosign public key before admission. An unsigned image, or one
+      signed with a different key, is rejected.
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: check-image-signature
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+              namespaces: ["payments"]
+      verifyImages:
+        - imageReferences:
+            - "ledger-api:*"
+            - "reporting:*"
+          attestors:
+            - count: 1
+              entries:
+                - keys:
+                    secret:
+                      name: cosign-public-key
+                      namespace: kyverno

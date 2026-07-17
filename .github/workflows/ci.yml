@@ -1,0 +1,85 @@
+name: deploy-and-verify
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-deploy-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t ledger-api:hardened app/
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: ledger-ci
+          config: scripts/kind-config.yaml
+
+      - name: Load image into kind
+        run: kind load docker-image ledger-api:hardened --name ledger-ci
+
+      - name: Install Kyverno
+        run: |
+          helm repo add kyverno https://kyverno.github.io/kyverno/
+          helm repo update
+          helm upgrade --install kyverno kyverno/kyverno -n kyverno --create-namespace --wait --timeout 3m
+
+      - name: Apply namespace and base workload manifests
+        run: |
+          kubectl apply -f deploy/base/namespace.yaml
+          kubectl apply -f deploy/base/serviceaccount.yaml
+          kubectl apply -f deploy/base/rbac.yaml
+          kubectl apply -f deploy/base/configmap.yaml
+          # CI-only plaintext secret — fine here because this cluster is
+          # destroyed at the end of the job. Real deployments use
+          # deploy/base/sealedsecret.yaml, never this.
+          kubectl create secret generic ledger-api-secrets -n payments \
+            --from-literal=stripe-api-key=ci-test-key \
+            --from-literal=db-password=ci-test-password \
+            --dry-run=client -o yaml | kubectl apply -f -
+          kubectl apply -f deploy/base/deployment.yaml
+          kubectl apply -f deploy/base/deployment-reporting.yaml
+          kubectl apply -f deploy/base/service.yaml
+          kubectl rollout status deployment/ledger-api -n payments --timeout=120s
+          kubectl rollout status deployment/reporting -n payments --timeout=120s
+
+      - name: Apply Kyverno guardrail policies
+        run: |
+          kubectl apply -f deploy/policies/kyverno/disallow-root-user.yaml
+          kubectl apply -f deploy/policies/kyverno/disallow-latest-tag.yaml
+          kubectl wait --for condition=ready clusterpolicy --all --timeout=60s
+
+      - name: Prove the original insecure manifest gets rejected
+        run: |
+          set +e
+          kubectl apply -f deploy/original-insecure/deployment.yaml > reject.log 2>&1
+          RESULT=$?
+          set -e
+          cat reject.log
+          if [ $RESULT -eq 0 ]; then
+            echo "::error::Original insecure deployment was NOT rejected — policy regression."
+            exit 1
+          fi
+          if ! grep -qi "runAsNonRoot\|policy" reject.log; then
+            echo "::error::Deployment failed but not for the expected policy reason — check reject.log."
+            exit 1
+          fi
+          echo "Confirmed: the original insecure Deployment is rejected by Kyverno."
+
+      - name: Smoke-test the hardened deployment is actually serving traffic
+        run: |
+          kubectl port-forward -n payments svc/ledger-api 8081:8080 &
+          sleep 3
+          curl -sf http://localhost:8081/health | tee health.json
+          grep -q '"status":"ok"' health.json
+
+      - name: Dump pod security context as evidence
+        run: |
+          kubectl get pod -n payments -l app=ledger-api -o jsonpath='{.items[0].spec.securityContext}{"\n"}'
+          kubectl get pod -n payments -l app=ledger-api -o jsonpath='{.items[0].spec.containers[0].securityContext}{"\n"}'

@@ -1,0 +1,33 @@
+# ledger-api gets NO Role at all. It never calls the Kubernetes API — it
+# only serves HTTP. Binding it to any Role, even a small one, would be
+# violating least privilege for no reason. Combined with
+# automountServiceAccountToken: false on its ServiceAccount, a compromised
+# ledger-api pod (e.g. via the /import RCE, if it ever regresses) has no
+# credential to talk to the API server at all.
+#
+# reporting plausibly needs to read Pod status in its own namespace to do
+# its job, so it gets exactly that and nothing else — no secrets, no
+# writes, no other namespaces, no cluster-scoped resources.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: reporting-pod-reader
+  namespace: payments
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: reporting-pod-reader-binding
+  namespace: payments
+subjects:
+  - kind: ServiceAccount
+    name: reporting
+    namespace: payments
+roleRef:
+  kind: Role
+  name: reporting-pod-reader
+  apiGroup: rbac.authorization.k8s.io

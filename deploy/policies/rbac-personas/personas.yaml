@@ -1,0 +1,69 @@
+# Human/CI personas, not workload ServiceAccounts. Bind these to actual
+# users, groups, or a CI ServiceAccount depending who needs which level —
+# e.g. `kubectl create rolebinding my-binding --role=developer
+# --user=<your-name> -n payments`.
+#
+# developer — read-only visibility into workloads and their logs. Cannot
+# see Secrets (a developer troubleshooting a crash-looping pod doesn't
+# need the DB password to do that), cannot edit or delete anything.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: developer
+  namespace: payments
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps", "events"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch"]
+---
+# operator — everything a developer can do, plus the ability to restart
+# workloads (scale, delete pods so they get recreated) and manage
+# ConfigMaps for config changes and rollouts. Still no Secret access and
+# no RBAC/policy editing rights — an operator can push a config change,
+# not grant themselves more access.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: operator
+  namespace: payments
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "services", "events"]
+    verbs: ["get", "list", "watch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    verbs: ["get", "list", "watch", "create", "update", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "replicasets"]
+    verbs: ["get", "list", "watch", "patch"]
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["update", "patch"]
+---
+# admin — full control within the payments namespace, including Secrets
+# and RBAC. Deliberately still namespace-scoped (Role, not ClusterRole) —
+# even the admin persona can't touch other namespaces or cluster-scoped
+# resources like the Kyverno policies themselves. That separation matters:
+# someone with "admin" over this one payments service shouldn't be able
+# to silently disable the guardrails that constrain it.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: admin
+  namespace: payments
+rules:
+  - apiGroups: ["", "apps", "networking.k8s.io"]
+    resources: ["*"]
+    verbs: ["*"]
+  - apiGroups: ["bitnami.com"]
+    resources: ["sealedsecrets"]
+    verbs: ["*"]

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: payments
+  labels:
+    # Pod Security Admission — built into Kubernetes since 1.25, no extra
+    # controller needed. "enforce" actually blocks non-compliant pods at
+    # the API server; "audit" and "warn" just log/flag. Restricted means:
+    # runAsNonRoot required, all capabilities dropped, no privilege
+    # escalation, seccomp profile required, host namespaces forbidden.
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted
